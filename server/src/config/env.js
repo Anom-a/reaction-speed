@@ -9,3 +9,4 @@ export const env = {
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
 };
+
