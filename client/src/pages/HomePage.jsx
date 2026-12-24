@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchMyResults, submitRoundResult } from '../api/resultsApi.js';
-import { config } from '../config/env.js';
+import { GoogleSignInButton } from '../components/GoogleSignInButton.jsx';
+import { UserRow } from '../components/UserRow.jsx';
+import { useAuth } from '../hooks/useAuth.js';
 import { TOTAL_ATTEMPTS, useReactionGame } from '../hooks/useReactionGame.js';
 import '../styles/reflex.css';
 
@@ -17,9 +19,22 @@ function formatRelativeTime(isoDate) {
 }
 
 export function HomePage() {
+  const { user, loading, error, loginWithGoogle, logout } = useAuth();
+  const [authError, setAuthError] = useState(null);
   const [recentRounds, setRecentRounds] = useState([]);
   const [personalBest, setPersonalBest] = useState(null);
   const [saveStatus, setSaveStatus] = useState('');
+
+  const handleLogout = async () => {
+    setAuthError(null);
+    try {
+      await logout();
+      setRecentRounds([]);
+      setPersonalBest(null);
+    } catch (err) {
+      setAuthError(err.message || 'Log out failed');
+    }
+  };
 
   const loadMyResults = useCallback(async () => {
     try {
@@ -37,8 +52,13 @@ export function HomePage() {
   }, []);
 
   useEffect(() => {
-    loadMyResults();
-  }, [loadMyResults]);
+    if (user) {
+      loadMyResults();
+    } else {
+      setRecentRounds([]);
+      setPersonalBest(null);
+    }
+  }, [user, loadMyResults]);
 
   const handleRoundComplete = useCallback(
     async (completedTimes) => {
@@ -65,7 +85,6 @@ export function HomePage() {
     falseStart,
     averageMs,
     bestMs,
-    currentAttempt,
     handleAction,
   } = useReactionGame({ onRoundComplete: handleRoundComplete });
 
@@ -108,10 +127,25 @@ export function HomePage() {
           <span>REFLEX</span>
         </div>
 
-        <a className="auth-btn" href={`${config.apiUrl}/api/auth/google`}>
-          <span>Sign in with Google</span>
-        </a>
+        <div className="reflex-auth">
+          {loading ? (
+            <span>Checking session...</span>
+          ) : user ? (
+            <UserRow user={user} onLogout={handleLogout} />
+          ) : (
+            <GoogleSignInButton
+              onCredential={loginWithGoogle}
+              onError={setAuthError}
+            />
+          )}
+        </div>
       </header>
+
+      {(authError || error) && (
+        <div className="status-banner status-banner--error" role="alert">
+          {authError || error}
+        </div>
+      )}
 
       <main className="reflex-main">
         <div
