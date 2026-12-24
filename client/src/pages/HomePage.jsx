@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchMyResults, submitRoundResult } from '../api/resultsApi.js';
+import {
+  fetchCacheStats,
+  fetchLeaderboard,
+  fetchMyResults,
+  submitRoundResult,
+} from '../api/resultsApi.js';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.jsx';
 import { UserRow } from '../components/UserRow.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -24,6 +29,23 @@ export function HomePage() {
   const [recentRounds, setRecentRounds] = useState([]);
   const [personalBest, setPersonalBest] = useState(null);
   const [saveStatus, setSaveStatus] = useState('');
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [cacheStatus, setCacheStatus] = useState('');
+  const [cacheStats, setCacheStats] = useState({ hit: 0, miss: 0 });
+
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const [{ entries, cacheStatus: status }, stats] = await Promise.all([
+        fetchLeaderboard(),
+        fetchCacheStats(),
+      ]);
+      setLeaderboard(entries);
+      setCacheStatus(status);
+      setCacheStats(stats);
+    } catch {
+      // Ignore if backend is unavailable
+    }
+  }, []);
 
   const handleLogout = async () => {
     setAuthError(null);
@@ -221,11 +243,64 @@ export function HomePage() {
           <div className="panel-card">
             <div className="panel-header">
               <h2 className="panel-title">Leaderboard</h2>
-              <span className="badge-pill">Top Players</span>
+              <div className="leaderboard-controls">
+                {cacheStatus && (
+                  <span
+                    className={`badge-pill ${
+                      cacheStatus === 'MISS' ? 'badge-pill--miss' : ''
+                    }`}
+                  >
+                    {cacheStatus}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="refresh-btn"
+                  onClick={loadLeaderboard}
+                >
+                  Refresh
+                </button>
+              </div>
             </div>
-            <p className="empty-state">
-              Leaderboard will appear here once connected to the backend.
-            </p>
+
+            <div className="cache-stats-row">
+              <span>Hits: {cacheStats.hit}</span>
+              <span>Misses: {cacheStats.miss}</span>
+            </div>
+
+            {leaderboard.length === 0 ? (
+              <p className="empty-state">No leaderboard entries yet.</p>
+            ) : (
+              <table className="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Player</th>
+                    <th>Avg Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leaderboard.map((entry, idx) => (
+                    <tr key={`${entry.name}-${idx}`}>
+                      <td>#{idx + 1}</td>
+                      <td>
+                        <div className="player-cell">
+                          {entry.picture && (
+                            <img
+                              className="player-avatar"
+                              src={entry.picture}
+                              alt=""
+                            />
+                          )}
+                          <span>{entry.name}</span>
+                        </div>
+                      </td>
+                      <td>{entry.averageMs} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
 
           <div className="panel-card">

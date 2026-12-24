@@ -19,6 +19,7 @@ app.use(
   cors({
     origin: env.clientOrigin,
     credentials: true,
+    exposedHeaders: ['X-Cache'],
   })
 );
 app.use(express.json({ limit: '16kb' }));
