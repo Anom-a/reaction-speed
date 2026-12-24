@@ -14,3 +14,4 @@ RUN npx --workspace=server prisma generate
 WORKDIR /app/server
 EXPOSE 3001
 CMD ["node", "src/index.js"]
+

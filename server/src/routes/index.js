@@ -8,3 +8,4 @@ router.use('/health', healthRoutes);
 router.use('/api/auth', authRoutes);
 
 export default router;
+
