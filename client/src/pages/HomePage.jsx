@@ -1,14 +1,238 @@
-import { StatusBadge } from '../components/StatusBadge.jsx';
-import { useHealth } from '../hooks/useHealth.js';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchMyResults, submitRoundResult } from '../api/resultsApi.js';
+import { config } from '../config/env.js';
+import { TOTAL_ATTEMPTS, useReactionGame } from '../hooks/useReactionGame.js';
+import '../styles/reflex.css';
 
-export function HomePage() {
-  const status = useHealth();
-
-  return (
-    <main>
-      <h1>Reaction Speed Test</h1>
-      <StatusBadge status={status} />
-    </main>
-  );
+function formatRelativeTime(isoDate) {
+  if (!isoDate) return '';
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} min${mins === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
+export function HomePage() {
+  const [recentRounds, setRecentRounds] = useState([]);
+  const [personalBest, setPersonalBest] = useState(null);
+  const [saveStatus, setSaveStatus] = useState('');
+
+  const loadMyResults = useCallback(async () => {
+    try {
+      const data = await fetchMyResults();
+      const rounds = Array.isArray(data) ? data : data?.rounds ?? [];
+      setRecentRounds(rounds);
+      const best =
+        data?.personalBest ??
+        (rounds.length > 0 ? Math.min(...rounds.map((r) => r.bestMs)) : null);
+      setPersonalBest(best);
+    } catch {
+      // User may not be logged in yet or backend route not wired
+      setRecentRounds([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMyResults();
+  }, [loadMyResults]);
+
+  const handleRoundComplete = useCallback(
+    async (completedTimes) => {
+      setSaveStatus('Saving round...');
+      try {
+        await submitRoundResult(completedTimes);
+        setSaveStatus('Round saved!');
+        await loadMyResults();
+      } catch (err) {
+        if (err?.status === 401) {
+          setSaveStatus('Sign in to save your rounds.');
+        } else {
+          setSaveStatus('Could not save round.');
+        }
+      }
+    },
+    [loadMyResults]
+  );
+
+  const {
+    phase,
+    times,
+    lastTime,
+    falseStart,
+    averageMs,
+    bestMs,
+    currentAttempt,
+    handleAction,
+  } = useReactionGame({ onRoundComplete: handleRoundComplete });
+
+  const padClass = [
+    'game-pad',
+    phase === 'waiting' ? 'game-pad--waiting' : '',
+    phase === 'go' ? 'game-pad--go' : '',
+    falseStart && phase === 'idle' ? 'game-pad--false-start' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  let padTitle = 'TAP TO START';
+  let padSubtitle = 'Click anywhere on the pad, wait for green, and react as fast as you can. (Or press Space)';
+
+  if (falseStart && phase === 'idle') {
+    padTitle = 'TOO SOON!';
+    padSubtitle = 'False start — that attempt did not count. Tap or press Space to retry.';
+  } else if (phase === 'idle' && lastTime !== null) {
+    padTitle = `${lastTime} ms`;
+    padSubtitle = `Attempt ${times.length} of ${TOTAL_ATTEMPTS} recorded. Tap or press Space for the next one.`;
+  } else if (phase === 'waiting') {
+    padTitle = 'WAIT FOR GREEN...';
+    padSubtitle = 'Do not click yet.';
+  } else if (phase === 'go') {
+    padTitle = 'CLICK!';
+    padSubtitle = 'React now!';
+  } else if (phase === 'result') {
+    padTitle = `${averageMs} ms AVG`;
+    padSubtitle = 'Round complete! Tap or press Space to play another round.';
+  }
+
+  return (
+    <div className="reflex-shell">
+      <header className="reflex-header">
+        <div className="reflex-brand">
+          <span className="reflex-logo" aria-hidden="true">
+            ⚡
+          </span>
+          <span>REFLEX</span>
+        </div>
+
+        <a className="auth-btn" href={`${config.apiUrl}/api/auth/google`}>
+          <span>Sign in with Google</span>
+        </a>
+      </header>
+
+      <main className="reflex-main">
+        <div
+          className={padClass}
+          role="button"
+          tabIndex={0}
+          aria-label="Reaction speed pad"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            handleAction();
+          }}
+        >
+          <div className="game-pad-icon" aria-hidden="true">
+            ⚡
+          </div>
+          <h1 className="game-pad-title">{padTitle}</h1>
+          <p className="game-pad-subtitle">{padSubtitle}</p>
+
+          {phase === 'result' && (
+            <div className="round-stats">
+              <div className="round-stat-pill">Average: {averageMs} ms</div>
+              <div className="round-stat-pill">Best: {bestMs} ms</div>
+            </div>
+          )}
+        </div>
+
+        {saveStatus && (
+          <div
+            className={`status-banner ${
+              saveStatus.includes('Could not') ? 'status-banner--error' : ''
+            }`}
+          >
+            {saveStatus}
+          </div>
+        )}
+
+        <section aria-label="Current round">
+          <div className="section-header">
+            <h2 className="section-title">Current Round</h2>
+            <span className="section-meta">
+              {times.length} / {TOTAL_ATTEMPTS} ATTEMPTS
+            </span>
+          </div>
+
+          <div className="attempts-grid">
+            {Array.from({ length: TOTAL_ATTEMPTS }, (_, idx) => {
+              const recorded = times[idx];
+              const isActive = phase !== 'result' && idx === times.length;
+              const isPending = recorded === undefined && !isActive;
+
+              return (
+                <div
+                  key={idx}
+                  className={[
+                    'attempt-card',
+                    isActive ? 'attempt-card--active' : '',
+                    isPending ? 'attempt-card--pending' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <div className="attempt-label">Attempt {idx + 1}</div>
+                  <div className="attempt-value">
+                    {recorded !== undefined ? `${recorded} ms` : '— ms'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="cards-grid">
+          <div className="panel-card">
+            <div className="panel-header">
+              <h2 className="panel-title">Leaderboard</h2>
+              <span className="badge-pill">Top Players</span>
+            </div>
+            <p className="empty-state">
+              Leaderboard will appear here once connected to the backend.
+            </p>
+          </div>
+
+          <div className="panel-card">
+            <div className="panel-header">
+              <h2 className="panel-title">My Recent Rounds</h2>
+              <span className="section-meta">
+                {personalBest !== null ? `PB: ${personalBest} ms` : 'LAST 10'}
+              </span>
+            </div>
+
+            {recentRounds.length === 0 ? (
+              <p className="empty-state">
+                No rounds yet. Complete a 5-attempt round while signed in to see your history.
+              </p>
+            ) : (
+              <div className="rounds-list">
+                {recentRounds.slice(0, 10).map((round, index) => (
+                  <div key={round.id ?? index} className="round-row">
+                    <div>
+                      <div className="round-name">Round #{recentRounds.length - index}</div>
+                      <div className="round-date">{formatRelativeTime(round.createdAt)}</div>
+                    </div>
+                    <div className="round-metrics">
+                      <div>
+                        <div className="metric-label">AVG</div>
+                        <div className="metric-value">{round.averageMs} ms</div>
+                      </div>
+                      <div>
+                        <div className="metric-label">BEST</div>
+                        <div className="metric-value metric-value--best">
+                          {round.bestMs} ms
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
